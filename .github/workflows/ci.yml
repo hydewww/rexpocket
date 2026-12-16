@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, ci/headscale]
   pull_request:
   workflow_dispatch:
 
@@ -38,6 +38,15 @@ jobs:
           sdkmanager "platforms;android-36" "build-tools;36.1.0" "ndk;${NDK_VERSION}"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
 
+      - name: Set up Go for the Android binding
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: tailnet/go.mod
+          cache-dependency-path: tailnet/go.sum
+
+      - name: Rebuild the tailnet AAR
+        run: tools/build-tailnet.sh
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
 
@@ -47,11 +56,27 @@ jobs:
           path: native/.build/cache
           key: ghostty-cache-${{ runner.os }}-${{ hashFiles('native/ghostty/source.json') }}
 
-      - name: Run unit tests, lint and build debug APK
-        run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --stacktrace
+      - name: Run unit tests, lint and build debug and dev APKs
+        run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDev --stacktrace
 
       - name: Verify 16 KB ELF LOAD segment alignment
-        run: tools/check-16kb.sh app/build/outputs/apk/debug/app-debug.apk app/libs/tailnet.aar
+        run: |
+          tools/check-16kb.sh app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/dev/app-dev.apk app/libs/tailnet.aar
+          "$ANDROID_HOME/build-tools/36.1.0/zipalign" -c -P 16 4 app/build/outputs/apk/dev/app-dev.apk
+
+      - name: Upload the rebuilt tailnet binding
+        uses: actions/upload-artifact@v7
+        with:
+          name: tailnet-aar
+          path: app/libs/tailnet.aar
+          if-no-files-found: error
+
+      - name: Upload the Dev APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: RexPocket-Headscale-Dev
+          path: app/build/outputs/apk/dev/app-dev.apk
+          if-no-files-found: error
 
       - name: Upload test reports on failure
         if: failure()
